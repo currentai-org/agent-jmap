@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://currentai.org/schemas/agent-jmap/v1/memory-entry.schema.json",
+  "title": "MemoryEntry",
+  "description": "Cross-ADE, cross-device personal, project, or organization memory entry with provenance and supersession.",
+  "type": "object",
+  "required": [
+    "id",
+    "scope",
+    "namespace",
+    "key",
+    "content",
+    "tags",
+    "createdAt",
+    "updatedAt"
+  ],
+  "properties": {
+    "id": { "$ref": "jmap-core.schema.json#/$defs/Id" },
+    "scope": {
+      "type": "string",
+      "enum": ["personal", "project", "org"]
+    },
+    "namespace": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Logical namespace (e.g., global, repo:currentai/agent-jmap, team:platform)."
+    },
+    "key": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Stable key within (scope, namespace)."
+    },
+    "content": { "type": "string" },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": []
+    },
+    "provenanceThreadId": {
+      "type": ["string", "null"],
+      "description": "Optional AgentThread ID where this memory was learned."
+    },
+    "supersededById": {
+      "type": ["string", "null"],
+      "description": "Optional newer MemoryEntry ID that supersedes this entry."
+    },
+    "createdAt": { "$ref": "jmap-core.schema.json#/$defs/UTCDate" },
+    "updatedAt": { "$ref": "jmap-core.schema.json#/$defs/UTCDate" }
+  },
+  "additionalProperties": false
+}

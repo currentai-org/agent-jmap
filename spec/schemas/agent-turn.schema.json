@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://currentai.org/schemas/agent-jmap/v1/agent-turn.schema.json",
+  "title": "AgentTurn",
+  "description": "An immutable, append-only turn or event within an AgentThread.",
+  "type": "object",
+  "required": ["id", "threadId", "seq", "role", "contentParts", "toolCalls", "toolResults", "sourceAde", "createdAt"],
+  "properties": {
+    "id": { "$ref": "jmap-core.schema.json#/$defs/Id" },
+    "threadId": { "$ref": "jmap-core.schema.json#/$defs/Id" },
+    "seq": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Monotonic / Lamport sequence number within the thread."
+    },
+    "role": {
+      "type": "string",
+      "enum": ["user", "assistant", "system", "tool"]
+    },
+    "contentParts": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/ContentPart" }
+    },
+    "toolCalls": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/ToolCall" },
+      "default": []
+    },
+    "toolResults": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/ToolResult" },
+      "default": []
+    },
+    "snapshotId": {
+      "type": ["string", "null"],
+      "description": "Optional WorkspaceSnapshot ID captured after this turn."
+    },
+    "sourceAde": { "type": "string" },
+    "deviceId": { "type": ["string", "null"] },
+    "model": { "type": ["string", "null"] },
+    "tokenUsage": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/TokenUsage" }
+      ]
+    },
+    "createdAt": { "$ref": "jmap-core.schema.json#/$defs/UTCDate" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "ContentPart": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["type", "text"],
+          "properties": {
+            "type": { "const": "text" },
+            "text": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type", "text"],
+          "properties": {
+            "type": { "const": "thinking" },
+            "text": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type", "blobId", "mediaType"],
+          "properties": {
+            "type": { "const": "image" },
+            "blobId": { "$ref": "jmap-core.schema.json#/$defs/Sha256BlobId" },
+            "mediaType": { "type": "string" },
+            "alt": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type", "blobId", "mediaType"],
+          "properties": {
+            "type": { "const": "blobRef" },
+            "blobId": { "$ref": "jmap-core.schema.json#/$defs/Sha256BlobId" },
+            "mediaType": { "type": "string" },
+            "name": { "type": ["string", "null"] },
+            "size": { "type": ["integer", "null"], "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type", "path", "diff"],
+          "properties": {
+            "type": { "const": "codeDiff" },
+            "path": { "type": "string" },
+            "diff": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ToolCall": {
+      "type": "object",
+      "required": ["id", "name", "arguments"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "arguments": {}
+      },
+      "additionalProperties": false
+    },
+    "ToolResult": {
+      "type": "object",
+      "required": ["toolCallId", "isError"],
+      "properties": {
+        "toolCallId": { "type": "string" },
+        "name": { "type": ["string", "null"] },
+        "isError": { "type": "boolean", "default": false },
+        "output": { "type": ["string", "null"] },
+        "blobId": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "TokenUsage": {
+      "type": "object",
+      "properties": {
+        "inputTokens": { "type": "integer", "minimum": 0 },
+        "outputTokens": { "type": "integer", "minimum": 0 },
+        "cacheReadTokens": { "type": ["integer", "null"], "minimum": 0 },
+        "cacheWriteTokens": { "type": ["integer", "null"], "minimum": 0 },
+        "reasoningTokens": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

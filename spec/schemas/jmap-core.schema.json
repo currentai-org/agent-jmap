@@ -1,0 +1,264 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://currentai.org/schemas/agent-jmap/v1/jmap-core.schema.json",
+  "title": "Agent-JMAP v1 Core Protocol Envelope (RFC 8620)",
+  "description": "JSON Schema definitions for RFC 8620 JMAP Session, Request, Response, Invocations, ResultReference, standard method payloads, UploadResponse, and StateChange.",
+  "$defs": {
+    "Id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[A-Za-z0-9_:\\-]+$"
+    },
+    "StateToken": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "UTCDate": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "Sha256BlobId": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "Invocation": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "string", "minLength": 1 },
+        { "type": "object" },
+        { "type": "string", "minLength": 1 }
+      ],
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "ResultReference": {
+      "type": "object",
+      "required": ["resultOf", "name", "path"],
+      "properties": {
+        "resultOf": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "pattern": "^/" }
+      },
+      "additionalProperties": false
+    },
+    "Request": {
+      "type": "object",
+      "required": ["using", "methodCalls"],
+      "properties": {
+        "using": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1
+        },
+        "methodCalls": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Invocation" }
+        },
+        "createdIds": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/Id" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Response": {
+      "type": "object",
+      "required": ["methodResponses", "sessionState"],
+      "properties": {
+        "methodResponses": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Invocation" }
+        },
+        "createdIds": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/Id" }
+        },
+        "sessionState": { "$ref": "#/$defs/StateToken" }
+      },
+      "additionalProperties": false
+    },
+    "Session": {
+      "type": "object",
+      "required": [
+        "capabilities",
+        "accounts",
+        "primaryAccounts",
+        "username",
+        "apiUrl",
+        "downloadUrl",
+        "uploadUrl",
+        "eventSourceUrl",
+        "state"
+      ],
+      "properties": {
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": { "type": "object" }
+        },
+        "accounts": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/Account" }
+        },
+        "primaryAccounts": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/Id" }
+        },
+        "username": { "type": "string" },
+        "apiUrl": { "type": "string", "format": "uri" },
+        "downloadUrl": { "type": "string" },
+        "uploadUrl": { "type": "string" },
+        "eventSourceUrl": { "type": "string" },
+        "state": { "$ref": "#/$defs/StateToken" }
+      },
+      "additionalProperties": false
+    },
+    "Account": {
+      "type": "object",
+      "required": ["name", "isPersonal", "isReadOnly", "accountCapabilities"],
+      "properties": {
+        "name": { "type": "string" },
+        "isPersonal": { "type": "boolean" },
+        "isReadOnly": { "type": "boolean" },
+        "accountCapabilities": {
+          "type": "object",
+          "additionalProperties": { "type": "object" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "GetRequest": {
+      "type": "object",
+      "required": ["accountId"],
+      "properties": {
+        "accountId": { "$ref": "#/$defs/Id" },
+        "ids": {
+          "type": ["array", "null"],
+          "items": { "$ref": "#/$defs/Id" }
+        },
+        "properties": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "ChangesRequest": {
+      "type": "object",
+      "required": ["accountId", "sinceState"],
+      "properties": {
+        "accountId": { "$ref": "#/$defs/Id" },
+        "sinceState": { "$ref": "#/$defs/StateToken" },
+        "maxChanges": { "type": ["integer", "null"], "minimum": 1 }
+      }
+    },
+    "ChangesResponse": {
+      "type": "object",
+      "required": [
+        "accountId",
+        "oldState",
+        "newState",
+        "hasMoreChanges",
+        "created",
+        "updated",
+        "destroyed"
+      ],
+      "properties": {
+        "accountId": { "$ref": "#/$defs/Id" },
+        "oldState": { "$ref": "#/$defs/StateToken" },
+        "newState": { "$ref": "#/$defs/StateToken" },
+        "hasMoreChanges": { "type": "boolean" },
+        "created": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
+        "updated": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
+        "destroyed": { "type": "array", "items": { "$ref": "#/$defs/Id" } }
+      }
+    },
+    "SetError": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "forbidden",
+            "overQuota",
+            "tooLarge",
+            "rateLimit",
+            "notFound",
+            "invalidPatch",
+            "willDestroy",
+            "invalidProperties",
+            "singleton",
+            "alreadyExists"
+          ]
+        },
+        "description": { "type": ["string", "null"] },
+        "properties": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "MethodError": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "serverUnavailable",
+            "serverFail",
+            "serverPartialFail",
+            "unknownMethod",
+            "invalidArguments",
+            "invalidResultReference",
+            "forbidden",
+            "accountNotFound",
+            "accountNotSupportedByMethod",
+            "accountReadOnly",
+            "cannotCalculateChanges",
+            "stateMismatch",
+            "unknownCapability",
+            "anchorNotFound",
+            "unsupportedSort",
+            "unsupportedFilter"
+          ]
+        },
+        "description": { "type": ["string", "null"] }
+      }
+    },
+    "Comparator": {
+      "type": "object",
+      "required": ["property"],
+      "properties": {
+        "property": { "type": "string" },
+        "isAscending": { "type": "boolean", "default": true },
+        "collation": { "type": ["string", "null"] }
+      }
+    },
+    "UploadResponse": {
+      "type": "object",
+      "required": ["accountId", "blobId", "type", "size"],
+      "properties": {
+        "accountId": { "$ref": "#/$defs/Id" },
+        "blobId": { "$ref": "#/$defs/Sha256BlobId" },
+        "type": { "type": "string" },
+        "size": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "StateChange": {
+      "type": "object",
+      "required": ["@type", "changed"],
+      "properties": {
+        "@type": { "const": "StateChange" },
+        "changed": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": { "$ref": "#/$defs/StateToken" }
+          }
+        }
+      }
+    }
+  }
+}

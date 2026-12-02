@@ -1,0 +1,22 @@
+[package]
+name = "ajmap-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ADE-agnostic JMAP for Agents (RFC 8620 + urn:currentai:params:jmap:agents:v1) wire types, #resultReference resolver, and async HTTP/SSE client."
+
+[features]
+default = ["client"]
+client = ["dep:reqwest", "dep:futures", "dep:url", "dep:bytes", "dep:tokio"]
+
+[dependencies]
+bytes = { workspace = true, optional = true }
+chrono.workspace = true
+futures = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
