@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# agent-jmap — Seamless One-Command Quickstart
+# Usage:
+#   ./quickstart            # Build & run the live zero-fork cross-ADE handoff demo
+#   ./quickstart --serve    # Start ajmap-server (127.0.0.1:8787) + print MCP/ACP setup snippets
+#   ./quickstart --install  # Install ajmap-server and ajmapd onto ~/.cargo/bin (PATH)
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MODE="demo"
+
+for arg in "$@"; do
+  case "$arg" in
+    --serve)   MODE="serve" ;;
+    --install) MODE="install" ;;
+    --demo)    MODE="demo" ;;
+    -h|--help)
+      cat <<'EOF'
+agent-jmap Quickstart
+
+Usage:
+  ./quickstart            Build and run the end-to-end zero-fork cross-ADE handoff demo
+  ./quickstart --serve    Start the reference ajmap-server (127.0.0.1:8787) with dev-token
+  ./quickstart --install  Install ajmapd and ajmap-server binaries into ~/.cargo/bin
+EOF
+      exit 0
+      ;;
+  esac
+done
+
+CYAN='\033[0;36m'
+GREEN='\033[0;32m'
+RED='\033[0;31m'
+RESET='\033[0m'
+
+say() { printf "${CYAN}▸${RESET} %s\n" "$*"; }
+ok()  { printf "${GREEN}✓${RESET} %s\n" "$*"; }
+die() { printf "${RED}✗${RESET} %s\n" "$*" >&2; exit 1; }
+
+if ! command -v cargo >/dev/null 2>&1; then
+  die "Rust (cargo) is required. Install it in one line: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
+fi
+
+case "$MODE" in
+  install)
+    say "Installing ajmap-server and ajmapd to ~/.cargo/bin ..."
+    (cd "$ROOT_DIR" && cargo install --path crates/ajmap-server --force && cargo install --path crates/ajmap-daemon --force)
+    ok "Installed ajmap-server and ajmapd! Try: ajmapd --help"
+    ;;
+  serve)
+    say "Building ajmap-server and ajmapd..."
+    (cd "$ROOT_DIR" && cargo build --bins --quiet)
+    ok "Binaries ready in target/debug/"
+    exec "${ROOT_DIR}/target/debug/ajmap-server"
+    ;;
+  demo)
+    say "Running end-to-end zero-fork cross-ADE handoff demo..."
+    exec "${ROOT_DIR}/examples/cross-ade-handoff.sh"
+    ;;
+esac

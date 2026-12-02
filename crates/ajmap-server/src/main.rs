@@ -22,11 +22,11 @@ struct Cli {
     base_url: Option<String>,
 
     /// Path to SQLite database file.
-    #[arg(long, env = "AJMAP_DB", default_value = "./ajmap.db")]
+    #[arg(long, env = "AJMAP_DB", default_value = ".ajmap/ajmap.db")]
     db: PathBuf,
 
     /// Directory for content-addressed SHA-256 blobs.
-    #[arg(long, env = "AJMAP_BLOBS", default_value = "./ajmap-blobs")]
+    #[arg(long, env = "AJMAP_BLOBS", default_value = ".ajmap/blobs")]
     blobs: PathBuf,
 
     /// Static bearer tokens formatted as `token=accountId[:username]` (repeatable).
@@ -47,11 +47,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let cli = Cli::parse();
+    if let Some(parent) = cli.db.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    std::fs::create_dir_all(&cli.blobs)?;
+
     let mut config = ServerConfig {
         bind_addr: cli.bind,
         base_url: cli.base_url,
-        sqlite_path: cli.db,
-        blob_dir: cli.blobs,
+        sqlite_path: cli.db.clone(),
+        blob_dir: cli.blobs.clone(),
         jwt_hs256_secret: cli.jwt_secret,
         ..ServerConfig::default()
     };
@@ -68,10 +75,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    let mut using_dev_token = false;
     if config.static_tokens.is_empty() && config.jwt_hs256_secret.is_none() {
-        tracing::warn!(
-            "No --token or --jwt-secret configured; registering default dev token 'dev-token' -> account 'acc_dev'"
-        );
+        using_dev_token = true;
         config.static_tokens.insert(
             "dev-token".to_string(),
             StaticAccountSpec::new("acc_dev", "dev@local"),
@@ -82,7 +88,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(state);
 
     let listener = tokio::net::TcpListener::bind(cli.bind).await?;
-    tracing::info!("ajmap-server listening on http://{}", listener.local_addr()?);
+    let addr = listener.local_addr()?;
+
+    println!();
+    println!("┌──────────────────────────────────────────────────────────────────────┐");
+    println!("│  agent-jmap — RFC 8620 JMAP for Agents Sync Server (v1)              │");
+    println!("├──────────────────────────────────────────────────────────────────────┤");
+    println!("│  Session Discovery:  http://{addr}/.well-known/jmap-agents{:<12} │", "");
+    println!("│  Batched JMAP API:   http://{addr}/jmap{:<31} │", "");
+    println!("│  Realtime SSE Push:  http://{addr}/jmap/events{:<24} │", "");
+    println!("│  Database:           {:<47} │", cli.db.display());
+    println!("│  Blob Store:         {:<47} │", cli.blobs.display());
+    if using_dev_token {
+        println!("├──────────────────────────────────────────────────────────────────────┤");
+        println!("│  Dev Token:          dev-token  (account: acc_dev)                   │");
+    }
+    println!("├──────────────────────────────────────────────────────────────────────┤");
+    println!("│  Zero-fork quick connects:                                           │");
+    println!("│    MCP:       ajmapd mcp --server http://{addr} --token dev-token    │");
+    println!("│    Watch:     ajmapd watch --server http://{addr} --workspace .      │");
+    println!("│    ACP Proxy: ajmapd acp-proxy --server http://{addr} -- opencode acp│");
+    println!("└──────────────────────────────────────────────────────────────────────┘");
+    println!();
+
     axum::serve(listener, app).await?;
     Ok(())
 }

@@ -1,0 +1,15 @@
+services:
+  ajmap-server:
+    build: .
+    ports:
+      - "8787:8787"
+    environment:
+      AJMAP_BIND: "0.0.0.0:8787"
+      AJMAP_DB: "/data/ajmap.db"
+      AJMAP_BLOBS: "/data/blobs"
+      AJMAP_TOKENS: "${AJMAP_TOKENS:-dev-token=acc_dev:dev@local}"
+    volumes:
+      - ajmap-data:/data
+
+volumes:
+  ajmap-data:
