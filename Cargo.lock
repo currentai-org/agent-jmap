@@ -12,6 +12,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "ajmap-daemon"
+version = "0.1.0"
+dependencies = [
+ "ajmap-protocol",
+ "ajmap-server",
+ "axum",
+ "bytes",
+ "chrono",
+ "clap",
+ "futures",
+ "hex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "ajmap-protocol"
 version = "0.1.0"
 dependencies = [
