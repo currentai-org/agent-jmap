@@ -2,6 +2,7 @@
 members = [
     "crates/ajmap-protocol",
     "crates/ajmap-server",
+    "crates/ajmap-daemon",
 ]
 resolver = "2"
 
@@ -14,6 +15,7 @@ authors = ["CurrentAI Contributors"]
 
 [workspace.dependencies]
 ajmap-protocol = { path = "crates/ajmap-protocol" }
+ajmap-server = { path = "crates/ajmap-server" }
 axum = "0.8"
 base64 = "0.22"
 bytes = "1"
