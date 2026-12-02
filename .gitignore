@@ -1,0 +1,10 @@
+/target
+**/*.rs.bk
+*.pdb
+.env
+.env.local
+*.db
+*.db-shm
+*.db-wal
+.DS_Store
+.ajmap/
