@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://currentai.org/schemas/agent-jmap/v1/workspace-snapshot.schema.json",
+  "title": "WorkspaceSnapshot",
+  "description": "Content-addressed DAG node capturing uncommitted working-tree edits and untracked files via an isolated shadow Git bundle.",
+  "type": "object",
+  "required": [
+    "id",
+    "threadId",
+    "baseCommitSha",
+    "treeSha",
+    "changedFiles",
+    "capturedByAde",
+    "createdAt"
+  ],
+  "properties": {
+    "id": { "$ref": "jmap-core.schema.json#/$defs/Id" },
+    "threadId": { "$ref": "jmap-core.schema.json#/$defs/Id" },
+    "parentSnapshotId": {
+      "type": ["string", "null"],
+      "description": "Parent WorkspaceSnapshot ID in the snapshot DAG (null for root)."
+    },
+    "baseCommitSha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40,64}$",
+      "description": "Git HEAD commit SHA on which this workspace snapshot is based."
+    },
+    "treeSha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40,64}$",
+      "description": "Git tree SHA produced from the shadow index."
+    },
+    "bundleBlobId": {
+      "type": ["string", "null"],
+      "description": "Content-addressed blob ID containing a Git bundle relative to baseCommitSha."
+    },
+    "patchBlobId": {
+      "type": ["string", "null"],
+      "description": "Optional content-addressed blob ID containing a unified diff."
+    },
+    "changedFiles": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/ChangedFile" }
+    },
+    "capturedByAde": { "type": "string" },
+    "deviceId": { "type": ["string", "null"] },
+    "encryption": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/EncryptionEnvelope" }
+      ]
+    },
+    "createdAt": { "$ref": "jmap-core.schema.json#/$defs/UTCDate" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "ChangedFile": {
+      "type": "object",
+      "required": ["path", "status"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "status": {
+          "type": "string",
+          "enum": ["added", "modified", "deleted", "renamed", "untracked"]
+        },
+        "sha256": { "type": ["string", "null"] },
+        "byteSize": { "type": ["integer", "null"], "minimum": 0 },
+        "executable": { "type": ["boolean", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "EncryptionEnvelope": {
+      "type": "object",
+      "required": ["algorithm", "keyId", "wrappedDek", "nonce"],
+      "properties": {
+        "algorithm": {
+          "type": "string",
+          "enum": ["xchacha20-poly1305", "aes-256-gcm"]
+        },
+        "keyId": { "type": "string", "minLength": 1 },
+        "wrappedDek": { "type": "string", "minLength": 1 },
+        "nonce": { "type": "string", "minLength": 1 },
+        "aad": { "type": ["string", "null"] },
+        "plaintextSha256": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    }
+  }
+}

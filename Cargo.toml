@@ -1,0 +1,40 @@
+[workspace]
+members = [
+    "crates/ajmap-protocol",
+    "crates/ajmap-server",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/currentai-org/agent-jmap"
+authors = ["CurrentAI Contributors"]
+
+[workspace.dependencies]
+ajmap-protocol = { path = "crates/ajmap-protocol" }
+axum = "0.8"
+base64 = "0.22"
+bytes = "1"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+futures = "0.3"
+hex = "0.4"
+hmac = "0.12"
+http = "1"
+reqwest = { version = "0.13", features = ["json", "stream"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "trace", "limit"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+uuid = { version = "1", features = ["v7", "v4", "serde"] }

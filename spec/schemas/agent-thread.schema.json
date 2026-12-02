@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://currentai.org/schemas/agent-jmap/v1/agent-thread.schema.json",
+  "title": "AgentThread",
+  "description": "A logical agentic engineering workstream synchronized across ADEs and devices.",
+  "type": "object",
+  "required": ["id", "title", "sourceAde", "status", "tags", "metadata", "createdAt", "updatedAt"],
+  "properties": {
+    "id": { "$ref": "jmap-core.schema.json#/$defs/Id" },
+    "title": { "type": "string" },
+    "sourceAde": {
+      "type": "string",
+      "description": "Originating or last-active ADE identifier (e.g., claude-code, opencode, codex, hermes, orca)."
+    },
+    "repoFingerprint": {
+      "type": ["string", "null"],
+      "description": "Privacy-preserving repository fingerprint (e.g., sha256 of normalized remote URL or root commit)."
+    },
+    "repoRemote": {
+      "type": ["string", "null"],
+      "description": "Optional Git remote URL."
+    },
+    "branch": {
+      "type": ["string", "null"],
+      "description": "Active Git branch name."
+    },
+    "latestSnapshotId": {
+      "type": ["string", "null"],
+      "description": "ID of the latest WorkspaceSnapshot on this thread."
+    },
+    "status": {
+      "type": "string",
+      "enum": ["active", "paused", "completed", "archived"],
+      "default": "active"
+    },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": []
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true,
+      "default": {}
+    },
+    "createdAt": { "$ref": "jmap-core.schema.json#/$defs/UTCDate" },
+    "updatedAt": { "$ref": "jmap-core.schema.json#/$defs/UTCDate" }
+  },
+  "additionalProperties": false
+}
