@@ -47,6 +47,8 @@ pub struct ConnectionArgs {
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum AdeArg {
     ClaudeCode,
+    /// Spelled `opencode`, as the README and this help text give it; `open-code` still works.
+    #[value(name = "opencode", alias = "open-code")]
     OpenCode,
     Hermes,
     Generic,
@@ -518,5 +520,37 @@ pub async fn run(cli: Cli) -> Result<i32, CliError> {
                 Ok(0)
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    fn watched_ade(spelling: &str) -> AdeArg {
+        let cli = Cli::try_parse_from([
+            "ajmapd",
+            "watch",
+            "--server",
+            "http://127.0.0.1:8787",
+            "--token",
+            "t",
+            "--workspace",
+            ".",
+            "--ade",
+            spelling,
+        ])
+        .unwrap_or_else(|e| panic!("--ade {spelling}: {e}"));
+        match cli.command {
+            Commands::Watch { ade, .. } => ade,
+            other => panic!("parsed as {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_readme_spelling_opencode_selects_the_opencode_watcher() {
+        assert!(matches!(watched_ade("opencode"), AdeArg::OpenCode));
+        assert!(matches!(watched_ade("open-code"), AdeArg::OpenCode));
     }
 }
