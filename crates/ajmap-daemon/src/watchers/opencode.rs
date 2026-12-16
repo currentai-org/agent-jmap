@@ -4,7 +4,8 @@
 //! 1. OpenCode's hierarchical JSON storage layout (`session/<proj>/<sid>.json`,
 //!    `message/<sid>/<mid>.json`, `part/<mid>/<pid>.json`).
 //! 2. Standalone JSON session files (`{ "id", "title", "directory", "messages": [...] }`).
-//! 3. OpenCode SQLite databases (`opencode.db` / `*.db` with `session`/`message` tables).
+//! 3. OpenCode SQLite databases (`opencode.db` / `*.db`): OpenCode 2.x's `session_v2`,
+//!    `session_message` and `session_part` tables, or the older `session`/`message` tables.
 
 use ajmap_protocol::{ContentPart, TokenUsage, ToolCall, ToolResult, TurnRole};
 use chrono::{DateTime, TimeZone, Utc};
@@ -322,20 +323,33 @@ fn scan_opencode_sqlite(
         return Ok(Vec::new());
     };
 
-    // Verify expected OpenCode tables (`session` and `message`) exist.
-    let has_tables: bool = conn
-        .query_row(
-            "SELECT COUNT(*) = 2 FROM sqlite_master WHERE type='table' AND name IN ('session', 'message')",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or(false);
-    if !has_tables {
+    // OpenCode 2.x keeps sessions in `session_v2`, messages in `session_message` and each
+    // assistant message's content in `session_part`; earlier versions used `session`/`message`.
+    let layout = if has_table(&conn, "session_v2") && has_table(&conn, "session_message") {
+        SqliteLayout::V2 {
+            parts: has_table(&conn, "session_part"),
+        }
+    } else if has_table(&conn, "session") && has_table(&conn, "message") {
+        SqliteLayout::Legacy
+    } else {
+        if db_path.file_name().and_then(|n| n.to_str()) == Some("opencode.db") {
+            tracing::warn!(
+                db = %db_path.display(),
+                "opencode.db has neither session_v2/session_message nor session/message tables; \
+                 this OpenCode version's storage is not supported, nothing synced from it"
+            );
+        }
         return Ok(Vec::new());
-    }
+    };
 
     let canonical = std::fs::canonicalize(db_path).unwrap_or_else(|_| db_path.to_path_buf());
-    let mut stmt = conn.prepare("SELECT id, COALESCE(title, ''), COALESCE(directory, '') FROM session")?;
+    let session_table = match layout {
+        SqliteLayout::V2 { .. } => "session_v2",
+        SqliteLayout::Legacy => "session",
+    };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, COALESCE(title, ''), COALESCE(directory, '') FROM {session_table}"
+    ))?;
     let sessions: Vec<(String, String, String)> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .filter_map(Result::ok)
@@ -349,26 +363,51 @@ fn scan_opencode_sqlite(
             .unwrap_or_else(|| WatcherCursor::new(&source_key, ade));
         let mut seen_ids = load_seen_ids(&cursor.extra_json);
 
-        let Ok(mut mstmt) = conn.prepare(
-            "SELECT id, data FROM message WHERE session_id = ?1 ORDER BY time_created ASC, id ASC",
-        ) else {
+        let query = match layout {
+            // `type` is the message's role (`user`, `assistant`) or an event such as `idle`,
+            // which `parse_opencode_message` skips.
+            SqliteLayout::V2 { .. } => {
+                "SELECT id, type, data FROM session_message WHERE session_id = ?1 ORDER BY seq ASC"
+            }
+            SqliteLayout::Legacy => {
+                "SELECT id, NULL, data FROM message WHERE session_id = ?1 ORDER BY time_created ASC, id ASC"
+            }
+        };
+        let Ok(mut mstmt) = conn.prepare(query) else {
             continue;
         };
-        let rows: Vec<(String, String)> = mstmt
-            .query_map([&sid], |r| Ok((r.get(0)?, r.get(1)?)))?
+        let rows: Vec<(String, Option<String>, String)> = mstmt
+            .query_map([&sid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .filter_map(Result::ok)
             .collect();
 
         let mut turns = Vec::new();
-        for (mid, data_json) in rows {
+        for (mid, kind, data_json) in rows {
             if seen_ids.contains(&mid) {
                 continue;
             }
-            if let Ok(mdoc) = serde_json::from_str::<Value>(&data_json) {
-                if let Some(turn) = parse_opencode_message(&mdoc, None) {
-                    seen_ids.insert(mid);
-                    turns.push(turn);
+            let Ok(mut mdoc) = serde_json::from_str::<Value>(&data_json) else {
+                continue;
+            };
+            let mut parts = Vec::new();
+            if let SqliteLayout::V2 { parts: has_parts } = layout {
+                if let (Some(kind), Some(obj)) = (kind, mdoc.as_object_mut()) {
+                    obj.insert("role".into(), Value::String(kind));
                 }
+                // An assistant message is written before it finishes streaming; take it once
+                // it is complete, so a later scan doesn't miss the rest of its parts.
+                let role = mdoc.get("role").and_then(Value::as_str);
+                let completed = mdoc.pointer("/time/completed").is_some();
+                if role == Some("assistant") && !completed {
+                    continue;
+                }
+                if has_parts {
+                    parts = message_parts(&conn, &mid)?;
+                }
+            }
+            if let Some(turn) = parse_opencode_message(&mdoc, Some(&parts)) {
+                seen_ids.insert(mid);
+                turns.push(turn);
             }
         }
 
@@ -402,6 +441,35 @@ fn scan_opencode_sqlite(
     }
 
     Ok(deltas)
+}
+
+#[derive(Debug, Clone, Copy)]
+enum SqliteLayout {
+    /// OpenCode 2.x: `session_v2`, `session_message`, and `session_part` when it exists.
+    V2 { parts: bool },
+    /// Earlier OpenCode: `session` and `message`, each message's parts inline in its JSON.
+    Legacy,
+}
+
+fn has_table(conn: &Connection, name: &str) -> bool {
+    conn.query_row(
+        "SELECT COUNT(*) = 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        [name],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
+}
+
+/// The `session_part` rows of one OpenCode 2.x message, in order, as JSON.
+fn message_parts(conn: &Connection, message_id: &str) -> Result<Vec<Value>, WatcherError> {
+    let mut stmt =
+        conn.prepare("SELECT data FROM session_part WHERE message_id = ?1 ORDER BY ordinal ASC")?;
+    let parts = stmt
+        .query_map([message_id], |r| r.get::<_, String>(0))?
+        .filter_map(Result::ok)
+        .filter_map(|data| serde_json::from_str::<Value>(&data).ok())
+        .collect();
+    Ok(parts)
 }
 
 fn parse_opencode_message(msg: &Value, external_parts: Option<&[Value]>) -> Option<ParsedTurn> {
@@ -502,10 +570,11 @@ fn parse_opencode_message(msg: &Value, external_parts: Option<&[Value]>) -> Opti
         return None;
     }
 
+    // `modelID` in older stores; OpenCode 2.x writes `model: { id, providerID }`.
     let model = msg
         .get("modelID")
         .or_else(|| msg.get("model"))
-        .and_then(Value::as_str)
+        .and_then(|m| m.as_str().or_else(|| m.get("id").and_then(Value::as_str)))
         .map(String::from);
 
     let token_usage = msg.get("tokens").and_then(|t| {
@@ -565,4 +634,97 @@ fn save_seen_ids(seen: &HashSet<String>) -> String {
     let mut ids: Vec<&String> = seen.iter().collect();
     ids.sort();
     serde_json::json!({ "seenIds": ids }).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An OpenCode 2.5.1 database holding one session, with rows shaped as 2.5.1 writes them.
+    fn opencode_2_5_1_db(dir: &Path, assistant_completed: bool) -> PathBuf {
+        let path = dir.join("opencode.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(include_str!("fixtures/opencode_2_5_1.sql"))
+            .unwrap();
+        let completed = if assistant_completed {
+            r#","completed":1797428897441"#
+        } else {
+            ""
+        };
+        conn.execute_batch(&format!(
+            r#"INSERT INTO project (id, worktree, time_created, time_updated, sandboxes)
+                   VALUES ('p1', '/work', 1, 1, '[]');
+               INSERT INTO session_v2 (id, project_id, slug, directory, title, version, time_created, time_updated)
+                   VALUES ('ses_1', 'p1', 'playful-wizard', '/work', 'Deploy notes', '2.5.1', 1, 1);
+               INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+                   VALUES ('msg_u', 'ses_1', 'user', 4, 1, 1,
+                           '{{"time":{{"created":1797428897354}},"text":"How do we deploy?","files":[]}}');
+               INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+                   VALUES ('msg_a', 'ses_1', 'assistant', 7, 2, 2,
+                           '{{"time":{{"created":1797428897387{completed}}},"agent":"build","model":{{"id":"mistral-large-3","providerID":"mistral"}},"content":[],"finish":"stop","tokens":{{"input":5,"output":3,"reasoning":0,"cache":{{"read":0,"write":0}}}}}}');
+               INSERT INTO session_part (message_id, session_id, ordinal, type, time_created, time_updated, data)
+                   VALUES ('msg_a', 'ses_1', 0, 'text', 2, 2, '{{"type":"text","text":"Run just deploy-prod."}}');
+               INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+                   VALUES ('msg_i', 'ses_1', 'idle', 13, 3, 3,
+                           '{{"time":{{"created":1797428897445}},"outcome":"succeeded"}}');"#
+        ))
+        .unwrap();
+        path
+    }
+
+    #[test]
+    fn an_opencode_2_5_1_database_syncs_its_conversation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = opencode_2_5_1_db(tmp.path(), true);
+        let state = LocalState::open_in_memory(tmp.path().join("ajmap")).unwrap();
+
+        let deltas = scan_opencode_sqlite(&db, &state, "opencode").expect("scan a 2.5.1 database");
+
+        assert_eq!(deltas.len(), 1);
+        let d = &deltas[0];
+        assert_eq!(d.session_id, "ses_1");
+        assert_eq!(d.workspace_hint.as_deref(), Some(Path::new("/work")));
+        assert_eq!(d.turns.len(), 2, "the idle event is not a turn");
+        assert_eq!(d.turns[0].role, TurnRole::User);
+        assert_eq!(d.turns[1].role, TurnRole::Assistant);
+        assert!(matches!(
+            &d.turns[1].content_parts[0],
+            ContentPart::Text { text, .. } if text == "Run just deploy-prod."
+        ));
+        assert_eq!(d.turns[1].model.as_deref(), Some("mistral-large-3"));
+    }
+
+    #[test]
+    fn an_assistant_message_still_streaming_waits_for_a_later_scan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = opencode_2_5_1_db(tmp.path(), false);
+        let state = LocalState::open_in_memory(tmp.path().join("ajmap")).unwrap();
+
+        let deltas = scan_opencode_sqlite(&db, &state, "opencode").expect("scan");
+
+        assert_eq!(deltas.len(), 1);
+        assert_eq!(deltas[0].turns.len(), 1);
+        assert_eq!(deltas[0].turns[0].role, TurnRole::User);
+    }
+
+    #[test]
+    fn an_older_opencode_database_with_session_and_message_tables_still_syncs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("opencode.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            r#"CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT, directory TEXT);
+               CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT);
+               INSERT INTO session VALUES ('s1', 'Old', '/old');
+               INSERT INTO message VALUES ('m1', 's1', 1, '{"role":"user","content":"hello"}');"#,
+        )
+        .unwrap();
+        drop(conn);
+        let state = LocalState::open_in_memory(tmp.path().join("ajmap")).unwrap();
+
+        let deltas = scan_opencode_sqlite(&path, &state, "opencode").expect("scan");
+
+        assert_eq!(deltas.len(), 1);
+        assert_eq!(deltas[0].turns.len(), 1);
+    }
 }
