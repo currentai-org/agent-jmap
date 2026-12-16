@@ -202,6 +202,14 @@ impl AdeSessionAdapter for HermesAdapter {
     }
 }
 
+fn table_has_column(conn: &Connection, table: &str, column: &str) -> bool {
+    conn.prepare(&format!(
+        "SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1"
+    ))
+    .and_then(|mut stmt| stmt.exists([column]))
+    .unwrap_or(false)
+}
+
 fn scan_hermes_sqlite(
     db_path: &Path,
     state: &LocalState,
@@ -234,6 +242,15 @@ fn scan_hermes_sqlite(
     let mut deltas = Vec::new();
 
     if has_sessions {
+        // Hermes moved `model` from `messages` to `sessions`; read it from wherever this
+        // database keeps it, and leave it unset when neither table has it.
+        let model_expr = if table_has_column(&conn, "messages", "model") {
+            "COALESCE(m.model, '')"
+        } else if table_has_column(&conn, "sessions", "model") {
+            "COALESCE(s.model, '')"
+        } else {
+            "''"
+        };
         let mut sstmt = conn.prepare("SELECT id, COALESCE(title, '') FROM sessions")?;
         let sessions: Vec<(String, String)> = sstmt
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -246,10 +263,11 @@ fn scan_hermes_sqlite(
                 .get_cursor(&source_key)?
                 .unwrap_or_else(|| WatcherCursor::new(&source_key, ade));
 
-            let mut mstmt = conn.prepare(
-                "SELECT rowid, role, content, COALESCE(model, '') FROM messages
-                 WHERE session_id = ?1 AND rowid > ?2 ORDER BY rowid ASC",
-            )?;
+            let mut mstmt = conn.prepare(&format!(
+                "SELECT m.rowid, m.role, COALESCE(m.content, ''), {model_expr}
+                 FROM messages m JOIN sessions s ON s.id = m.session_id
+                 WHERE m.session_id = ?1 AND m.rowid > ?2 ORDER BY m.rowid ASC"
+            ))?;
             let rows: Vec<(i64, String, String, String)> = mstmt
                 .query_map(rusqlite::params![&sid, cursor.offset as i64], |r| {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
@@ -483,5 +501,68 @@ fn parse_scope(s: &str) -> MemoryScope {
         "project" => MemoryScope::Project,
         "org" | "organization" => MemoryScope::Org,
         _ => MemoryScope::Personal,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hermes_db(dir: &Path, schema: &str) -> PathBuf {
+        let path = dir.join("state.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(schema).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_hermes_2e0157_database_syncs_its_turns_with_the_session_model() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = hermes_db(tmp.path(), include_str!("fixtures/hermes_2e0157.sql"));
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "INSERT INTO sessions (id, source, model, title, started_at)
+                 VALUES ('s1', 'cli', 'mistral-large-3', 'Deploy notes', 1.0);
+             INSERT INTO messages (session_id, role, content, timestamp)
+                 VALUES ('s1', 'user', 'How do we deploy?', 1.0);
+             INSERT INTO messages (session_id, role, content, tool_calls, timestamp)
+                 VALUES ('s1', 'assistant', NULL, '[]', 2.0);
+             INSERT INTO messages (session_id, role, content, timestamp)
+                 VALUES ('s1', 'assistant', 'Run just deploy-prod.', 3.0);",
+        )
+        .unwrap();
+        drop(conn);
+
+        let state = LocalState::open_in_memory(tmp.path().join("ajmap")).unwrap();
+        let deltas = scan_hermes_sqlite(&db, &state, "hermes").expect("scan a 2e0157 database");
+
+        assert_eq!(deltas.len(), 1);
+        let turns = &deltas[0].turns;
+        assert_eq!(
+            turns.len(),
+            3,
+            "a row with NULL content is kept, not dropped"
+        );
+        assert_eq!(turns[0].role, TurnRole::User);
+        assert_eq!(turns[2].model.as_deref(), Some("mistral-large-3"));
+        assert_eq!(deltas[0].next_cursor.offset, 3);
+    }
+
+    #[test]
+    fn an_older_hermes_database_with_a_per_message_model_still_syncs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = hermes_db(
+            tmp.path(),
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT);
+             CREATE TABLE messages (session_id TEXT, role TEXT, content TEXT, model TEXT);
+             INSERT INTO sessions VALUES ('s1', NULL);
+             INSERT INTO messages VALUES ('s1', 'assistant', 'hi', 'gpt-x');",
+        );
+
+        let state = LocalState::open_in_memory(tmp.path().join("ajmap")).unwrap();
+        let deltas = scan_hermes_sqlite(&db, &state, "hermes").expect("scan an older database");
+
+        assert_eq!(deltas.len(), 1);
+        assert_eq!(deltas[0].turns[0].model.as_deref(), Some("gpt-x"));
     }
 }
