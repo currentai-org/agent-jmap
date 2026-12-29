@@ -25,6 +25,10 @@ One protocol covers all four. A plain chat is just a thread with no workspace at
 
 Agents produce bursts of small writes over flaky connections. JMAP already solved that for mail: batched requests with back-references, per-type state tokens with cheap `/changes` catch-up, optimistic concurrency with `ifInState`, content-addressed blobs and server push. We reuse it instead of inventing another sync protocol.
 
+### Why not just ACP
+
+[ACP](https://agentclientprotocol.com) is the live wire between one client and one agent. It has no shared account that several apps read, no `/changes` catch-up for a client that was offline, and no push to a client that isn't connected. agent-jmap sits beside it, not in place of it: the ACP proxy mirrors a live ACP session into threads and turns, so other apps and devices can pick it up later.
+
 ---
 
 ## What syncs
@@ -53,6 +57,10 @@ The full specification is in [`spec/SPEC.md`](spec/SPEC.md), with JSON Schemas i
 | **MCP server** (`ajmapd mcp`) | Agents that support MCP (Claude Code, OpenCode, Cursor, Hermes) | None. Adds handoff and memory tools |
 | **Passive watchers** (`ajmapd watch`) | Agents that write session logs (Claude Code, OpenCode, Hermes) | None. Tails the logs |
 
+### Transports
+
+agent-jmap is specified over HTTPS, like JMAP: `POST /jmap` for requests and SSE for push. The sync model doesn't depend on HTTP. Requests and push messages can also ride a peer-to-peer stream such as [iroh](https://iroh.computer), where devices dial each other by public key over QUIC, with a relay as fallback. An iroh binding is on the roadmap.
+
 ---
 
 ## Roadmap
@@ -64,6 +72,7 @@ What we know v1 still needs, mostly from the chat-app use case:
 - **Chat app adapters.** Reference adapters for Alpha and Thunderbolt, starting from an existing prototype that already syncs chats, messages, renames and deletes between the two.
 - **Linking and consent.** OAuth account linking between apps, with the user approving each direction.
 - **ACP mapping.** A written mapping from ACP `session/*` messages to threads and turns, checked against more ACP clients.
+- **Iroh binding.** Carry JMAP requests and push over an iroh QUIC stream under its own ALPN (for example `agent-jmap/0`), so a user's devices can sync by key with no public server. Thunderbolt already uses iroh for its ACP and MCP bridge.
 
 ---
 
